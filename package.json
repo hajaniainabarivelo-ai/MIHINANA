@@ -1,0 +1,33 @@
+{
+  "name": "mihinana",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MIHINANA — decouverte de restaurants, communaute et livraison a Madagascar",
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:web": "vite",
+    "dev:api": "bun --watch server/index.ts",
+    "build": "vite build",
+    "start": "bun server/index.ts --serve-dist",
+    "seed": "bun server/seed.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "maplibre-gl": "^4.7.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.30.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "bun-types": "^1.1.34",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11"
+  }
+}
