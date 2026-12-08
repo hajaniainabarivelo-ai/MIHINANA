@@ -1,12 +1,17 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import type { AdCampaign, DiscoveryCollection, DiscoveryCollectionDetail } from "@shared/types";
+import type {
+  AdCampaign,
+  DiscoveryCollection,
+  DiscoveryCollectionDetail,
+  NeighborhoodGuide,
+} from "@shared/types";
 import { AMBIENCES, OCCASIONS } from "@shared/types";
 import { useApp } from "@/context/AppContext";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
 import { distance, money } from "@/lib/format";
-import { RestaurantVisualCard } from "@/components/RestaurantCard";
+import { RestaurantRow, RestaurantVisualCard } from "@/components/RestaurantCard";
 import { SponsoredBanner, usePlacementAds } from "@/components/Ads";
 import {
   Button,
@@ -24,7 +29,7 @@ const BUDGETS = [0, 5000, 10000, 20000, 30000];
 const COLLECTION_COVERS = ["/images/terrace-1.jpg", "/images/spot-1.jpg", "/images/food-2.jpg"];
 
 export default function Discover() {
-  const { location, me, toast } = useApp();
+  const { location, radiusKm, me, toast } = useApp();
   const [ambience, setAmbience] = useState("");
   const [occasion, setOccasion] = useState("");
   const [budget, setBudget] = useState(0);
@@ -32,6 +37,7 @@ export default function Discover() {
   const [neighborhood, setNeighborhood] = useState("");
   const [collectionOpen, setCollectionOpen] = useState(false);
   const [selectedCollection, setSelectedCollection] = useState<DiscoveryCollection | null>(null);
+  const [selectedGuide, setSelectedGuide] = useState<NeighborhoodGuide | null>(null);
   const [collectionDetail, setCollectionDetail] = useState<DiscoveryCollectionDetail | null>(null);
   const [collectionBusy, setCollectionBusy] = useState(false);
   const [collectionFormOpen, setCollectionFormOpen] = useState(false);
@@ -49,6 +55,7 @@ export default function Discover() {
   const ads = usePlacementAds("discover", {
     lat: location?.lat,
     lng: location?.lng,
+    radiusKm: radiusKm || undefined,
     limit: 5,
   });
   const featuredAd = ads.campaigns.find((campaign) => campaign.format === "featured") ?? null;
@@ -68,6 +75,7 @@ export default function Discover() {
   const sections = discover.data?.sections ?? [];
   const spots = discover.data?.spots ?? [];
   const collections = collectionsState.data?.collections ?? [];
+  const guides = discover.data?.guides ?? [];
   const neighborhoods = discover.data?.neighborhoods ?? [];
   const allRestaurants = useMemo(
     () => sections.flatMap((section) => section.restaurants),
@@ -272,6 +280,41 @@ export default function Discover() {
                       <div className="px-2.5 py-2">
                         <p className="line-clamp-1 text-[0.78rem] font-bold">{collection.title}</p>
                         <p className="line-clamp-1 text-[0.62rem] text-muted">{collection.curator}</p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {guides.length ? (
+              <section>
+                <SectionTitle title="Guides de quartier" />
+                <p className="-mt-1 mb-2 text-[0.62rem] text-muted">
+                  Des sélections courtes pour choisir rapidement, quartier par quartier.
+                </p>
+                <div className="flex gap-2 overflow-x-auto pb-1 hide-scrollbar">
+                  {guides.map((guide) => (
+                    <button
+                      key={guide.key}
+                      type="button"
+                      onClick={() => setSelectedGuide(guide)}
+                      className="group w-[14rem] shrink-0 overflow-hidden rounded-[1.2rem] bg-white text-left ring-1 ring-black/5 dark:bg-surface-dark dark:ring-white/10"
+                    >
+                      <div className="relative h-28 w-full overflow-hidden bg-ink">
+                        <img
+                          src={guide.cover}
+                          alt={guide.title}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                        />
+                        <span className="absolute right-2 top-2 rounded-full bg-ink/75 px-2 py-0.5 text-[0.56rem] font-semibold text-white">
+                          {guide.restaurants.length} adresses
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-2">
+                        <p className="line-clamp-1 text-[0.78rem] font-bold">{guide.title}</p>
+                        <p className="line-clamp-1 text-[0.62rem] text-muted">{guide.subtitle}</p>
                       </div>
                     </button>
                   ))}
@@ -634,6 +677,22 @@ export default function Discover() {
         ) : (
           <p className="py-6 text-center text-[0.72rem] text-muted">Chargement des adresses...</p>
         )}
+      </Sheet>
+
+      <Sheet
+        open={Boolean(selectedGuide)}
+        title={selectedGuide?.title ?? "Guide de quartier"}
+        onClose={() => setSelectedGuide(null)}
+      >
+        <p className="-mt-1 text-[0.7rem] leading-relaxed text-muted">
+          {selectedGuide?.subtitle}. Un classement adapté à l'heure, à la qualité des fiches et à la
+          diversité des adresses.
+        </p>
+        <div className="space-y-2">
+          {selectedGuide?.restaurants.map((restaurant) => (
+            <RestaurantRow key={restaurant.id} restaurant={restaurant} />
+          ))}
+        </div>
       </Sheet>
 
       <Sheet

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { Map as MapLibreMap } from "maplibre-gl";
-import type { Restaurant, Spot } from "@shared/types";
+import type { Restaurant, Spot, SurpriseSuggestion } from "@shared/types";
 import { CATEGORIES } from "@shared/types";
-import { useApp, DEFAULT_CENTER } from "@/context/AppContext";
+import { useApp, DEFAULT_CENTER, RADIUS_OPTIONS } from "@/context/AppContext";
 import { api } from "@/lib/api";
 import { useAsync, useDebounced } from "@/lib/hooks";
-import { PLACE_KINDS, money } from "@/lib/format";
+import { SearchSuggestions } from "@/components/SearchSuggestions";
+import { PLACE_KINDS, distance, money } from "@/lib/format";
 import MapView from "@/components/MapView";
 import { SponsoredBanner, usePlacementAds } from "@/components/Ads";
 import {
@@ -17,7 +18,7 @@ import {
 import { Button, EmptyState, Field, Icon, Sheet, Skeleton } from "@/components/ui";
 
 export default function Home() {
-  const { t, theme, setTheme, location, setLocation, cartCount, toast, ready } = useApp();
+  const { t, theme, setTheme, location, setLocation, radiusKm, setRadiusKm, toast, ready } = useApp();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<string>("Tous");
@@ -33,7 +34,12 @@ export default function Home() {
   const [zoneOpen, setZoneOpen] = useState(false);
   const [zoneOnly, setZoneOnly] = useState(false);
   const [kindsOpen, setKindsOpen] = useState(false);
+  const [radiusOpen, setRadiusOpen] = useState(false);
   const [spotPreview, setSpotPreview] = useState<Spot | null>(null);
+  const [surpriseOpen, setSurpriseOpen] = useState(false);
+  const [surpriseLoading, setSurpriseLoading] = useState(false);
+  const [surprise, setSurprise] = useState<SurpriseSuggestion | null>(null);
+  const [surpriseHistory, setSurpriseHistory] = useState<number[]>([]);
   const mapRef = useRef<MapLibreMap | null>(null);
 
   const debouncedQuery = useDebounced(query, 280);
@@ -72,6 +78,32 @@ export default function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
+  const askSurprise = useCallback(async () => {
+    setSurpriseLoading(true);
+    try {
+      const result = await api.surprise({
+        lat: location?.lat,
+        lng: location?.lng,
+        budget: budget || undefined,
+        radiusKm: radiusKm || undefined,
+        exclude: surpriseHistory.join(","),
+      });
+      setSurprise(result.suggestion);
+      setSurpriseHistory((ids) => [...ids.slice(-6), result.suggestion.restaurant.id]);
+      setSurpriseOpen(true);
+      setSelected(result.suggestion.restaurant);
+      mapRef.current?.flyTo({
+        center: [result.suggestion.restaurant.lng, result.suggestion.restaurant.lat],
+        zoom: 15.2,
+        duration: 800,
+      });
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Impossible de vous surprendre pour le moment.", "error");
+    } finally {
+      setSurpriseLoading(false);
+    }
+  }, [budget, location?.lat, location?.lng, radiusKm, surpriseHistory, toast]);
+
   const state = useAsync(
     () =>
       api.restaurants({
@@ -88,20 +120,42 @@ export default function Home() {
 
   const spotsState = useAsync(() => api.spots(80), []);
   const spots = spotsState.data?.spots ?? [];
+  const selectedSpotCount = useMemo(
+    () =>
+      selected
+        ? spots.filter((spot) => spot.restaurantId === selected.id && spot.lat !== null).length
+        : 0,
+    [spots, selected],
+  );
   const homeAds = usePlacementAds("home", {
     lat: location?.lat,
     lng: location?.lng,
+    radiusKm: radiusKm || undefined,
     limit: 1,
   });
   const mapAds = useAsync(
-    () => api.ads({ placement: "map", lat: location?.lat, lng: location?.lng, limit: 4 }),
-    [location?.lat, location?.lng],
+    () =>
+      api.ads({
+        placement: "map",
+        lat: location?.lat,
+        lng: location?.lng,
+        radiusKm: radiusKm || undefined,
+        limit: 4,
+      }),
+    [location?.lat, location?.lng, radiusKm],
   );
-  const sponsoredIds = useMemo(
-    () => (mapAds.data?.campaigns ?? []).map((campaign) => campaign.restaurantId),
-    [mapAds.data?.campaigns],
-  );
-  const restaurants = state.data?.restaurants ?? [];
+  const sponsoredIds = useMemo(() => {
+    const ids = new Set((mapAds.data?.campaigns ?? []).map((campaign) => campaign.restaurantId));
+    if (homeAds.campaign) ids.add(homeAds.campaign.restaurantId);
+    return [...ids];
+  }, [mapAds.data?.campaigns, homeAds.campaign]);
+  const allRestaurants = state.data?.restaurants ?? [];
+  const restaurants = useMemo(() => {
+    if (!radiusKm || !location) return allRestaurants;
+    return allRestaurants.filter(
+      (restaurant) => restaurant.distanceKm !== undefined && restaurant.distanceKm <= radiusKm,
+    );
+  }, [allRestaurants, location, radiusKm]);
   const nearby = useMemo(() => restaurants.slice(0, 10), [restaurants]);
   const zoneRestaurants = useMemo(
     () =>
@@ -119,10 +173,23 @@ export default function Home() {
     if (!selected) return;
     const fresh = restaurants.find((item) => item.id === selected.id);
     if (fresh && fresh !== selected) setSelected(fresh);
+    if (radiusKm && location && !fresh) setSelected(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [restaurants]);
+  }, [restaurants, radiusKm, location]);
+
+  const radiusLabel = RADIUS_OPTIONS.find((option) => option.value === radiusKm)?.label ?? "Rayon";
 
   const filtersCount = (openOnly ? 1 : 0) + (budget ? 1 : 0) + (sort !== "proximite" ? 1 : 0);
+  const nearbyLabel =
+    sort === "recommande"
+      ? "Pour vous"
+      : sort === "note"
+        ? "Les mieux notes"
+        : sort === "prix"
+          ? "Les petits budgets"
+          : sort === "populaire"
+            ? "Les plus populaires"
+            : t("home.nearby");
 
   return (
     <div className="absolute inset-0 overflow-hidden">
@@ -138,6 +205,7 @@ export default function Home() {
           onSpot={setSpotPreview}
           onViewport={({ ids, center: viewCenter }) => setZone({ ids, center: viewCenter })}
           userLocation={location}
+          radiusKm={radiusKm}
           mapRef={mapRef}
         />
       ) : (
@@ -201,24 +269,25 @@ export default function Home() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => void askSurprise()}
+              disabled={surpriseLoading}
+              className="flex items-center gap-1 rounded-full bg-saffron px-2.5 py-1.5 text-[0.66rem] font-extrabold text-ink shadow-card transition active:scale-[0.97] disabled:opacity-70"
+              aria-label="Surprends-moi"
+            >
+              {surpriseLoading ? (
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-ink/30 border-t-ink" />
+              ) : (
+                <Icon name="sparkles" size={14} />
+              )}
+              Surprends-moi
+            </button>
+            <button
+              type="button"
               className="icon-btn"
               aria-label="Changer de theme"
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             >
               <Icon name={theme === "dark" ? "sun" : "moon"} size={17} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn relative"
-              aria-label="Mon panier"
-              onClick={() => navigate("/panier")}
-            >
-              <Icon name="bag" size={17} />
-              {cartCount > 0 ? (
-                <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-saffron px-1 text-[0.55rem] font-bold text-ink">
-                  {cartCount}
-                </span>
-              ) : null}
             </button>
           </div>
         </div>
@@ -252,6 +321,10 @@ export default function Home() {
               </span>
             ) : null}
           </button>
+        </div>
+
+        <div className="pointer-events-auto mt-1">
+          <SearchSuggestions query={query} onPick={setQuery} lat={location?.lat} lng={location?.lng} />
         </div>
 
         <div className="pointer-events-auto mt-2 flex gap-1.5 overflow-x-auto pb-1 hide-scrollbar">
@@ -323,12 +396,15 @@ export default function Home() {
             onClose={() => setSelected(null)}
             onDetails={() => navigate(`/restaurant/${selected.slug}`)}
             onOrder={() => navigate(`/restaurant/${selected.slug}`)}
+            spotCount={selectedSpotCount}
+            sponsored={sponsoredIds.includes(selected.id)}
+            onSpots={() => navigate(`/restaurant/${selected.slug}?tab=photos`)}
           />
         ) : (
           <div className="animate-fade-up rounded-[1.5rem] bg-white/95 p-3 shadow-[0_20px_50px_-25px_rgba(17,24,32,0.75)] ring-1 ring-black/5 backdrop-blur dark:bg-surface-dark/95 dark:ring-white/10">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-[0.9rem] font-extrabold">{t("home.nearby")}</p>
+                <p className="text-[0.9rem] font-extrabold">{nearbyLabel}</p>
                 <p className="text-[0.68rem] text-muted">
                   {state.loading
                     ? "Recherche des restaurants..."
@@ -342,6 +418,15 @@ export default function Home() {
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  className={`chip !px-2 !py-1 ${radiusKm ? "chip-active" : ""}`}
+                  onClick={() => setRadiusOpen(true)}
+                  aria-label="Choisir un périmètre autour de moi"
+                >
+                  <Icon name="compass" size={12} />
+                  {radiusKm ? radiusLabel : "Rayon"}
+                </button>
                 <button
                   type="button"
                   className="chip !px-2 !py-1"
@@ -412,6 +497,94 @@ export default function Home() {
       </div>
 
       <Sheet
+        open={surpriseOpen}
+        title="Surprends-moi"
+        onClose={() => setSurpriseOpen(false)}
+        footer={
+          surprise ? (
+            <div className="flex gap-2">
+              <Button
+                variant="soft"
+                className="flex-1"
+                disabled={surpriseLoading}
+                onClick={() => void askSurprise()}
+              >
+                {surpriseLoading ? "Recherche..." : "Une autre idée"}
+              </Button>
+              <Button
+                className="flex-1"
+                onClick={() => {
+                  setSurpriseOpen(false);
+                  navigate(`/restaurant/${surprise.restaurant.slug}`);
+                }}
+              >
+                Voir la fiche
+              </Button>
+            </div>
+          ) : null
+        }
+      >
+        {surprise ? (
+          <div className="space-y-3">
+            <div className="relative h-44 overflow-hidden rounded-2xl bg-ink">
+              <img
+                src={surprise.restaurant.photos[0] ?? "/images/food-1.jpg"}
+                alt={surprise.restaurant.name}
+                className="h-full w-full object-cover"
+              />
+              <span className="absolute left-2 top-2 rounded-full bg-saffron px-2 py-1 text-[0.6rem] font-extrabold text-ink shadow-card">
+                Pour le {surprise.moment}
+              </span>
+            </div>
+            <div>
+              <p className="text-lg font-extrabold leading-tight">{surprise.restaurant.name}</p>
+              <p className="mt-0.5 text-[0.72rem] text-muted">
+                {surprise.restaurant.category} · {surprise.restaurant.cuisine}
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.68rem] text-muted">
+                <span className="font-semibold text-body dark:text-white">
+                  {surprise.restaurant.rating.toFixed(1)} ★
+                </span>
+                <span>{money(surprise.restaurant.avgPrice)}</span>
+                {surprise.restaurant.distanceKm !== undefined ? (
+                  <span>{distance(surprise.restaurant.distanceKm)}</span>
+                ) : null}
+                <span className={surprise.restaurant.isOpen ? "font-semibold text-jade" : "text-danger"}>
+                  {surprise.restaurant.isOpen ? "Ouvert maintenant" : "Fermé actuellement"}
+                </span>
+              </div>
+            </div>
+            <div className="rounded-2xl bg-jade/10 p-3 ring-1 ring-jade/15">
+              <p className="text-[0.7rem] font-extrabold uppercase tracking-wide text-jade">
+                Pourquoi celle-ci ?
+              </p>
+              <ul className="mt-1.5 space-y-1.5 text-[0.72rem] leading-relaxed text-body/80 dark:text-slate-200/80">
+                {surprise.reasons.map((reason) => (
+                  <li key={reason} className="flex gap-1.5">
+                    <span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-jade" />
+                    <span>{reason}</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 text-[0.62rem] leading-relaxed text-muted">
+                Ce choix combine vos goûts, la distance, le budget, l'heure et la qualité de la fiche.
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="py-8 text-center">
+            <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-saffron/20 text-saffron">
+              <Icon name="sparkles" size={24} />
+            </span>
+            <p className="mt-2 text-sm font-bold">Laissez-nous choisir pour vous</p>
+            <p className="mt-1 text-[0.72rem] text-muted">
+              Un restaurant adapté à vos goûts, à votre budget et au moment de la journée.
+            </p>
+          </div>
+        )}
+      </Sheet>
+
+      <Sheet
         open={filtersOpen}
         title="Filtres"
         onClose={() => setFiltersOpen(false)}
@@ -465,6 +638,7 @@ export default function Home() {
         <Field label="Trier par">
           <div className="flex flex-wrap gap-1.5">
             {[
+              { value: "recommande", label: "Pour vous" },
               { value: "proximite", label: "Proximite" },
               { value: "note", label: "Note" },
               { value: "prix", label: "Prix" },
@@ -473,6 +647,7 @@ export default function Home() {
               <button
                 key={option.value}
                 type="button"
+                aria-label={option.label}
                 className={`chip ${sort === option.value ? "chip-active" : ""}`}
                 onClick={() => setSort(option.value)}
               >
@@ -480,6 +655,10 @@ export default function Home() {
               </button>
             ))}
           </div>
+          <p className="mt-1.5 text-[0.62rem] leading-relaxed text-muted">
+            « Pour vous » combine la note, la distance, vos favoris, les plats et la diversité des
+            quartiers pour éviter de toujours montrer les mêmes adresses.
+          </p>
         </Field>
 
         <div className="rounded-2xl bg-saffron/15 p-3 text-[0.7rem] leading-relaxed text-body/80 dark:text-slate-200/80">
@@ -534,10 +713,68 @@ export default function Home() {
         )}
       </Sheet>
 
+      <Sheet
+        open={radiusOpen}
+        title="Autour de moi"
+        onClose={() => setRadiusOpen(false)}
+      >
+        <p className="-mt-1 text-[0.7rem] leading-relaxed text-muted">
+          Choisissez un perimetre pour ne voir que les adresses proches. Le rayon s'applique a la
+          carte, a Surprends-moi et aux mises en avant payantes.
+        </p>
+        {!location ? (
+          <div className="rounded-2xl bg-saffron/15 p-3 text-[0.7rem] leading-relaxed text-body/80 ring-1 ring-saffron/30 dark:text-slate-200/80">
+            Activez votre position pour utiliser le perimetre et voir le cercle sur la carte.
+            <Button variant="soft" className="mt-2 w-full" onClick={() => locate()}>Utiliser ma position</Button>
+          </div>
+        ) : null}
+        <div className="grid grid-cols-2 gap-2">
+          {RADIUS_OPTIONS.map((option) => {
+            const count = !option.value
+              ? allRestaurants.length
+              : allRestaurants.filter(
+                  (restaurant) =>
+                    restaurant.distanceKm !== undefined && restaurant.distanceKm <= option.value,
+                ).length;
+            const active = radiusKm === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => {
+                  setRadiusKm(option.value);
+                  setSelected(null);
+                  if (location && option.value > 0) {
+                    const zoom = option.value <= 0.3 ? 16 : option.value <= 0.5 ? 15.5 : option.value <= 1 ? 15 : 14.3;
+                    mapRef.current?.flyTo({ center: [location.lng, location.lat], zoom, duration: 700 });
+                  }
+                }}
+                className={`rounded-2xl px-3 py-3 text-left ring-1 transition ${
+                  active
+                    ? "bg-jade text-white ring-jade"
+                    : "bg-white text-body ring-black/5 dark:bg-surface-dark dark:text-slate-100 dark:ring-white/10"
+                }`}
+              >
+                <span className="block text-[0.9rem] font-extrabold">{option.label}</span>
+                <span className={`block text-[0.62rem] ${active ? "text-white/75" : "text-muted"}`}>
+                  {count} adresse{count > 1 ? "s" : ""}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[0.62rem] leading-relaxed text-muted">
+          Les adresses sponsorisees sont clairement identifiees et ne s'affichent que si leur zone
+          payante couvre votre position. Le budget de campagne sert a prioriser les mises en avant
+          dans ce rayon, jamais a modifier les notes ou les avis.
+        </p>
+      </Sheet>
+
       <Sheet open={kindsOpen} title="Types de lieux" onClose={() => setKindsOpen(false)}>
         <p className="-mt-1 text-[0.7rem] leading-relaxed text-muted">
           Les marqueurs de la carte sont differencies pour distinguer les lieux sans la surcharger.
-          Les spots photo apparaissent a partir d'un zoom de quartier.
+          Les spots photo apparaissent uniquement autour du restaurant selectionne, pour eviter
+          qu'une epingle isolee soit confondue avec un restaurant voisin.
         </p>
         <div className="grid grid-cols-2 gap-2">
           {(Object.keys(PLACE_KINDS) as (keyof typeof PLACE_KINDS)[]).map((kind) => (

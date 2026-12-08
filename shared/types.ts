@@ -111,6 +111,16 @@ export interface MenuCategory {
   items: MenuItem[];
 }
 
+export interface RestaurantPost {
+  id: number;
+  restaurantId: number;
+  text: string;
+  photo: string | null;
+  likes: number;
+  comments: number;
+  createdAt: string;
+}
+
 export interface RestaurantDetail {
   restaurant: Restaurant;
   menu: MenuCategory[];
@@ -119,6 +129,7 @@ export interface RestaurantDetail {
   spots: Spot[];
   moments: Moment[];
   checkins: Checkin[];
+  posts: RestaurantPost[];
 }
 
 export interface Review {
@@ -442,17 +453,47 @@ export interface DiscoverSection {
   restaurants: Restaurant[];
 }
 
+export interface NeighborhoodGuide {
+  key: string;
+  title: string;
+  subtitle: string;
+  cover: string;
+  restaurants: Restaurant[];
+}
+
 export interface DiscoverPage {
   sections: DiscoverSection[];
   spots: Spot[];
   ambiences: string[];
   collections: DiscoveryCollection[];
   neighborhoods: string[];
+  guides: NeighborhoodGuide[];
 }
 
 export interface Recommendation {
   restaurant: Restaurant;
   reason: string;
+  reasons?: string[];
+}
+
+export interface SurpriseSuggestion {
+  restaurant: Restaurant;
+  reason: string;
+  reasons: string[];
+  moment: string;
+}
+
+export interface SearchMeta {
+  query: string;
+  terms: string[];
+  intents: string[];
+  count: number;
+}
+
+export interface SearchSuggestion {
+  label: string;
+  value: string;
+  type: "restaurant" | "plat" | "cuisine" | "categorie" | "ambiance" | "equipement" | "intention";
 }
 
 export interface VisibilityStats {

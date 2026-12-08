@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { Address } from "@shared/types";
-import { PAYMENT_LABEL } from "@shared/types";
 import { useApp } from "@/context/AppContext";
 import { api } from "@/lib/api";
 import { useAsync } from "@/lib/hooks";
@@ -45,10 +44,6 @@ export default function Profile() {
     () => (me ? api.restaurants({}) : Promise.resolve({ restaurants: [] })),
     [me?.favorites.join(",")],
   );
-  const orders = useAsync(
-    () => (me ? api.orders("mine") : Promise.resolve({ orders: [] })),
-    [me?.user.id],
-  );
   const contributions = useAsync(
     () => (me ? api.contributions(me.user.id) : Promise.resolve(null)),
     [me?.user.id],
@@ -89,7 +84,7 @@ export default function Profile() {
               <div>
                 <p className="text-[0.95rem] font-extrabold">Bienvenue sur MIHINANA</p>
                 <p className="text-[0.7rem] text-muted">
-                  Connectez-vous pour commander, noter et partager.
+                  Connectez-vous pour enregistrer vos favoris, noter et partager.
                 </p>
               </div>
             </div>
@@ -111,9 +106,6 @@ export default function Profile() {
     me.favorites.includes(restaurant.id),
   );
   const profile = contributions.data?.profile;
-  const activeOrders = (orders.data?.orders ?? []).filter(
-    (order) => order.status !== "livree" && order.status !== "annulee",
-  );
 
   const save = async () => {
     setSaving(true);
@@ -178,12 +170,12 @@ export default function Profile() {
               <p className="text-[0.6rem] text-white/60">Favoris</p>
             </div>
             <div className="rounded-xl bg-white/5 py-2">
-              <p className="text-[0.95rem] font-extrabold">{activeOrders.length}</p>
-              <p className="text-[0.6rem] text-white/60">En cours</p>
+              <p className="text-[0.95rem] font-extrabold">{profile?.reviews ?? 0}</p>
+              <p className="text-[0.6rem] text-white/60">Avis</p>
             </div>
             <div className="rounded-xl bg-white/5 py-2">
-              <p className="text-[0.95rem] font-extrabold">{orders.data?.orders.length ?? 0}</p>
-              <p className="text-[0.6rem] text-white/60">Commandes</p>
+              <p className="text-[0.95rem] font-extrabold">{profile?.photos ?? 0}</p>
+              <p className="text-[0.6rem] text-white/60">Photos</p>
             </div>
           </div>
         </div>
@@ -405,33 +397,6 @@ export default function Profile() {
               </p>
             )}
           </div>
-        </div>
-
-        <div className="card space-y-2">
-          <p className="text-[0.82rem] font-bold">Moyens de paiement</p>
-          <div className="flex items-center justify-between rounded-xl bg-white px-2.5 py-2 text-[0.74rem] ring-1 ring-black/5 dark:bg-surface-dark dark:ring-white/10">
-            <span className="flex items-center gap-2">
-              <Icon name="wallet" size={15} className="text-success" />
-              {PAYMENT_LABEL.livraison}
-            </span>
-            <Badge color="#21976B">Actif</Badge>
-          </div>
-          {(["mvola", "orange_money", "airtel_money"] as const).map((method) => (
-            <div
-              key={method}
-              className="flex items-center justify-between rounded-xl bg-white px-2.5 py-2 text-[0.74rem] ring-1 ring-black/5 dark:bg-surface-dark dark:ring-white/10"
-            >
-              <span className="flex items-center gap-2">
-                <Icon name="wallet" size={15} className="text-muted" />
-                {PAYMENT_LABEL[method]}
-              </span>
-              <Badge color="#E8A23A">A connecter</Badge>
-            </div>
-          ))}
-          <p className="text-[0.64rem] leading-relaxed text-muted">
-            Le paiement mobile est selectionnable au moment de la commande, mais la confirmation
-            automatique depend des API marchandes MVola, Orange Money et Airtel Money.
-          </p>
         </div>
 
         <div className="card space-y-2">

@@ -50,8 +50,71 @@ type SeedRestaurant = {
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const WEEK = [1, 2, 3, 4, 5, 6];
 
+const FOOD_IMAGES = [
+  "/images/food-1.jpg",
+  "/images/food-2.jpg",
+  "/images/food-3.jpg",
+  "/images/food-4.jpg",
+  "/images/food-5.jpg",
+  "/images/food-6.jpg",
+  "/images/dish-grill.jpg",
+  "/images/dish-burger.jpg",
+  "/images/dish-sushi.jpg",
+  "/images/dish-pizza.jpg",
+  "/images/dish-mofo.jpg",
+  "/images/dish-zebu.jpg",
+  "/images/dish-ravitoto.jpg",
+  "/images/dish-samosa.jpg",
+  "/images/dish-coffee.jpg",
+  "/images/dish-tacos.jpg",
+  "/images/dish-wok.jpg",
+  "/images/dish-pastry.jpg",
+  "/images/dish-tsakitsaky.jpg",
+];
 const PHOTO_COUNT = 6;
 const photo = (n: number) => `/images/food-${((n - 1) % PHOTO_COUNT) + 1}.jpg`;
+
+/** Chaque fiche a sa propre couverture pour eviter les doublons visuels. */
+const COVERS: Record<string, string> = {
+  "le-tsiky-grill": "/images/dish-grill.jpg",
+  "mofo-et-miel": "/images/dish-mofo.jpg",
+  "sakay-burger": "/images/dish-burger.jpg",
+  "vary-aminanana": "/images/venue-traditional.jpg",
+  "pizza-tana": "/images/dish-pizza.jpg",
+  "sushi-aro": "/images/dish-sushi.jpg",
+  "koba-cafe": "/images/venue-cafe.jpg",
+  "chez-naina": "/images/interior-1.jpg",
+  "ravitoto-house": "/images/dish-ravitoto.jpg",
+  "samosa-corner": "/images/dish-samosa.jpg",
+  "grillades-du-zebu": "/images/terrace-1.jpg",
+  "lalana-cafe": "/images/venue-exterior.jpg",
+  "maki-patisserie": "/images/dish-pastry.jpg",
+  "ambohi-tacos": "/images/dish-tacos.jpg",
+  "gasy-wok": "/images/dish-wok.jpg",
+  "tsakitsaky-express": "/images/dish-tsakitsaky.jpg",
+};
+
+/** Chaque fiche melange vues du lieu et plats signatures, sans repeter la couverture. */
+const PHOTO_SETS: Record<string, string[]> = {
+  "le-tsiky-grill": ["dish-grill", "venue-grill", "food-1", "dish-zebu", "terrace-1"],
+  "mofo-et-miel": ["dish-mofo", "food-6", "venue-cafe", "food-2", "interior-1"],
+  "sakay-burger": ["dish-burger", "venue-burger", "food-3", "food-4", "spot-1"],
+  "vary-aminanana": ["venue-traditional", "dish-ravitoto", "interior-1", "food-2", "venue-grill"],
+  "pizza-tana": ["dish-pizza", "venue-pizza", "food-4", "terrace-1", "food-1"],
+  "sushi-aro": ["dish-sushi", "venue-sushi", "rooftop-1", "food-5", "spot-1"],
+  "koba-cafe": ["venue-cafe", "dish-coffee", "food-6", "interior-2", "food-2"],
+  "chez-naina": ["interior-1", "dish-ravitoto", "venue-traditional", "food-2", "terrace-1"],
+  "ravitoto-house": ["dish-ravitoto", "venue-traditional", "interior-2", "food-2", "dish-zebu"],
+  "samosa-corner": ["dish-samosa", "dish-tsakitsaky", "food-3", "food-1", "spot-1"],
+  "grillades-du-zebu": ["terrace-1", "dish-zebu", "venue-grill", "food-5", "food-1"],
+  "lalana-cafe": ["venue-exterior", "dish-coffee", "interior-2", "food-6", "spot-1"],
+  "maki-patisserie": ["dish-pastry", "food-6", "venue-cafe", "interior-2", "dish-coffee"],
+  "ambohi-tacos": ["dish-tacos", "food-3", "venue-burger", "food-4", "food-1"],
+  "gasy-wok": ["dish-wok", "food-5", "venue-grill", "food-3", "food-1"],
+  "tsakitsaky-express": ["dish-tsakitsaky", "dish-grill", "food-1", "food-3", "spot-1"],
+};
+const photosFor = (slug: string): string[] =>
+  (PHOTO_SETS[slug] ?? []).map((name) => `/images/${name}.jpg`);
 
 const RESTAURANTS: SeedRestaurant[] = [
   {
@@ -73,7 +136,7 @@ const RESTAURANTS: SeedRestaurant[] = [
     rating: 4.7,
     reviewsCount: 312,
     hours: { days: WEEK, open: "11:00", close: "22:00" },
-    photos: [photo(1), photo(3), photo(5)],
+    photos: ["/images/dish-grill.jpg", photo(3), photo(5)],
     status: "verifie",
     featured: true,
     promo: "TSIKY10",
@@ -87,7 +150,7 @@ const RESTAURANTS: SeedRestaurant[] = [
             description: "Poulet marine, grille au feu de bois, sakay maison et salade de crudites.",
             price: 12000,
             prepMin: 25,
-            photo: photo(1),
+            photo: "/images/dish-grill.jpg",
             options: [
               {
                 name: "Accompagnement",
@@ -104,6 +167,7 @@ const RESTAURANTS: SeedRestaurant[] = [
             description: "Piece de zebu fondante, cuisson a la braise, sauce poivre vert.",
             price: 16000,
             prepMin: 30,
+            photo: "/images/dish-zebu.jpg",
             options: [
               {
                 name: "Cuisson",
@@ -151,7 +215,7 @@ const RESTAURANTS: SeedRestaurant[] = [
     rating: 4.8,
     reviewsCount: 198,
     hours: { days: ALL_DAYS, open: "06:30", close: "18:00" },
-    photos: [photo(2), photo(6)],
+    photos: ["/images/dish-mofo.jpg", photo(6)],
     status: "verifie",
     featured: true,
     promo: "MOFO15",
@@ -159,7 +223,7 @@ const RESTAURANTS: SeedRestaurant[] = [
       {
         name: "Le matin",
         items: [
-          { name: "Mofo gasy au miel", description: "Quatre mofo dore au miel de l'Itasy, servis chauds.", price: 2500, prepMin: 8, photo: photo(2) },
+          { name: "Mofo gasy au miel", description: "Quatre mofo dore au miel de l'Itasy, servis chauds.", price: 2500, prepMin: 8, photo: "/images/dish-mofo.jpg" },
           { name: "Mofo baolina (6)", description: "Beignets de riz croustillants, sucre glace.", price: 3000, prepMin: 10 },
           { name: "Koba", description: "Gateau de riz, arachide et banane, cuit lentement.", price: 4000, prepMin: 5 },
         ],
@@ -191,7 +255,7 @@ const RESTAURANTS: SeedRestaurant[] = [
     rating: 4.5,
     reviewsCount: 421,
     hours: { days: ALL_DAYS, open: "11:00", close: "22:30" },
-    photos: [photo(3), photo(5)],
+    photos: ["/images/dish-burger.jpg", photo(5)],
     status: "verifie",
     featured: true,
     promo: "SAKAY20",
@@ -204,7 +268,7 @@ const RESTAURANTS: SeedRestaurant[] = [
             description: "Steak de zebu, cheddar, oignons grilles et sauce sakay maison.",
             price: 15000,
             prepMin: 20,
-            photo: photo(3),
+            photo: "/images/dish-burger.jpg",
             options: [
               {
                 name: "Taille",
@@ -299,7 +363,7 @@ const RESTAURANTS: SeedRestaurant[] = [
               },
             ],
           },
-          { name: "Ravitoto sy henakisoa", description: "Feuilles de manioc pilees, porc tendre, riz blanc.", price: 10000, prepMin: 25 },
+          { name: "Ravitoto sy henakisoa", description: "Feuilles de manioc pilees, porc tendre, riz blanc.", price: 10000, prepMin: 25, photo: "/images/dish-ravitoto.jpg" },
           { name: "Tsakitsaky (6 pieces)", description: "Bouchons dores, patate douce, poulet.", price: 3000, prepMin: 10 },
         ],
       },
@@ -324,7 +388,7 @@ const RESTAURANTS: SeedRestaurant[] = [
     rating: 4.4,
     reviewsCount: 156,
     hours: { days: WEEK, open: "11:00", close: "22:00" },
-    photos: [photo(5), photo(9)],
+    photos: ["/images/dish-pizza.jpg", photo(5)],
     status: "verifie",
     featured: false,
     promo: null,
@@ -337,6 +401,7 @@ const RESTAURANTS: SeedRestaurant[] = [
             description: "Sauce tomate, mozzarella, basilic frais.",
             price: 17000,
             prepMin: 25,
+            photo: "/images/dish-pizza.jpg",
             options: [
               {
                 name: "Taille",
@@ -386,7 +451,7 @@ const RESTAURANTS: SeedRestaurant[] = [
     rating: 4.3,
     reviewsCount: 88,
     hours: { days: [2, 3, 4, 5, 6, 0], open: "12:00", close: "21:30" },
-    photos: [photo(8), photo(5)],
+    photos: ["/images/dish-sushi.jpg", photo(5)],
     status: "verifie",
     featured: false,
     promo: null,
@@ -394,7 +459,7 @@ const RESTAURANTS: SeedRestaurant[] = [
       {
         name: "Plateaux",
         items: [
-          { name: "Plateau 12 pieces", description: "Assortiment de maki, nigiri et california.", price: 26000, prepMin: 25, photo: photo(8) },
+          { name: "Plateau 12 pieces", description: "Assortiment de maki, nigiri et california.", price: 26000, prepMin: 25, photo: "/images/dish-sushi.jpg" },
           { name: "California roll (8)", description: "Surimi, avocat, concombre, sesame.", price: 15000, prepMin: 18 },
           { name: "Soupe miso", description: "Bouillon miso, tofu, algues wakame.", price: 5000, prepMin: 8 },
         ],
@@ -429,7 +494,7 @@ const RESTAURANTS: SeedRestaurant[] = [
         name: "Boissons chaudes",
         items: [
           { name: "Cafe filtre", description: "Arabica torrefie localement, 25cl.", price: 2500, prepMin: 5 },
-          { name: "Cappuccino", description: "Double espresso, lait mousseux.", price: 5500, prepMin: 6 },
+          { name: "Cappuccino", description: "Double espresso, lait mousseux.", price: 5500, prepMin: 6, photo: "/images/dish-coffee.jpg" },
         ],
       },
       {
@@ -503,7 +568,7 @@ const RESTAURANTS: SeedRestaurant[] = [
       {
         name: "Cantine",
         items: [
-          { name: "Ravitoto", description: "Feuilles de manioc pilees, porc, riz blanc.", price: 9000, prepMin: 22 },
+          { name: "Ravitoto", description: "Feuilles de manioc pilees, porc, riz blanc.", price: 9000, prepMin: 22, photo: "/images/dish-ravitoto.jpg" },
           { name: "Mofo gasy (4)", description: "Servis chauds avec miel ou sucre.", price: 2500, prepMin: 10 },
         ],
       },
@@ -536,7 +601,7 @@ const RESTAURANTS: SeedRestaurant[] = [
       {
         name: "Snacks",
         items: [
-          { name: "Samosa (4 pieces)", description: "Poulet ou legumes, pate croustillante.", price: 3000, prepMin: 8, photo: photo(7) },
+          { name: "Samosa (4 pieces)", description: "Poulet ou legumes, pate croustillante.", price: 3000, prepMin: 8, photo: "/images/dish-samosa.jpg" },
           { name: "Nems au poulet (3)", description: "Sauce nuoc-mam maison.", price: 4500, prepMin: 10 },
           { name: "Jus de maracuja", description: "Fruit frais presse, sans sucre ajoute.", price: 2500, prepMin: 5 },
         ],
@@ -876,7 +941,7 @@ export function seedIfEmpty(force = false): void {
       DELETE FROM answers; DELETE FROM questions; DELETE FROM reservations;
       DELETE FROM professional_subscriptions;
       DELETE FROM order_items; DELETE FROM orders; DELETE FROM comments; DELETE FROM post_likes;
-      DELETE FROM posts; DELETE FROM follows; DELETE FROM reviews; DELETE FROM favorites;
+      DELETE FROM restaurant_posts; DELETE FROM posts; DELETE FROM follows; DELETE FROM reviews; DELETE FROM favorites;
       DELETE FROM moment_comments; DELETE FROM moment_reactions; DELETE FROM moment_photos;
       DELETE FROM moments; DELETE FROM spot_photos; DELETE FROM spots;
       DELETE FROM restaurant_gallery; DELETE FROM restaurant_tags; DELETE FROM restaurant_views;
@@ -900,13 +965,15 @@ export function seedIfEmpty(force = false): void {
   for (const user of USERS) insertUser(user.name, user.email, user.role, user.phone);
 
   const restaurantIds: Record<string, number> = {};
-  for (const restaurant of RESTAURANTS) {
+  RESTAURANTS.forEach((restaurant, restaurantIndex) => {
     const ownerId = restaurant.ownerEmail ? ids[restaurant.ownerEmail] : null;
+    const cover = COVERS[restaurant.slug] ?? restaurant.photos[0] ?? "/images/food-1.jpg";
+    const photos = [cover, ...(photosFor(restaurant.slug).length ? photosFor(restaurant.slug) : restaurant.photos).filter((item) => item !== cover)];
     const { lastId } = run(
       `INSERT INTO restaurants (slug, name, description, category, cuisine, phone, address, lat, lng,
         price_level, avg_price, delivery_fee, delivery_min, delivery_max, rating, reviews_count,
-        hours, photos, status, featured, promo, owner_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        hours, photos, status, featured, promo, logo, owner_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         restaurant.slug,
         restaurant.name,
@@ -925,10 +992,11 @@ export function seedIfEmpty(force = false): void {
         restaurant.rating,
         restaurant.reviewsCount,
         JSON.stringify(restaurant.hours),
-        JSON.stringify(restaurant.photos),
+        JSON.stringify(photos),
         restaurant.status,
         restaurant.featured ? 1 : 0,
         restaurant.promo,
+        `/logos/${restaurant.slug}.svg`,
         ownerId,
         nowIso(),
       ],
@@ -940,7 +1008,8 @@ export function seedIfEmpty(force = false): void {
         "INSERT INTO menu_categories (restaurant_id, name, position) VALUES (?, ?, ?)",
         [lastId, group.name, groupIndex],
       );
-      for (const item of group.items) {
+      group.items.forEach((item, itemIndex) => {
+        const fallback = FOOD_IMAGES[(restaurantIndex + groupIndex + itemIndex) % FOOD_IMAGES.length];
         run(
           `INSERT INTO menu_items (restaurant_id, category_id, name, description, price, photo, available, prep_min, options)
            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
@@ -950,14 +1019,14 @@ export function seedIfEmpty(force = false): void {
             item.name,
             item.description,
             item.price,
-            item.photo ?? (group.items[0]?.photo || restaurant.photos[0]),
+            item.photo ?? fallback,
             item.prepMin ?? 15,
             JSON.stringify(item.options ?? []),
           ],
         );
-      }
+      });
     });
-  }
+  });
 
   /* Galerie, ambiances, spots et moments de demonstration */
   const TAGS: Record<
@@ -1046,9 +1115,22 @@ export function seedIfEmpty(force = false): void {
     },
   };
 
-  const EXTERIEURS = ["/images/exterior-1.jpg", "/images/terrace-1.jpg"];
-  const INTERIEURS = ["/images/interior-1.jpg", "/images/interior-2.jpg"];
-  const ESPACES = ["/images/rooftop-1.jpg", "/images/spot-1.jpg", "/images/terrace-1.jpg"];
+  const EXTERIEURS = ["/images/venue-exterior.jpg", "/images/terrace-1.jpg", "/images/venue-grill.jpg"];
+  const INTERIEURS = [
+    "/images/interior-1.jpg",
+    "/images/interior-2.jpg",
+    "/images/venue-cafe.jpg",
+    "/images/venue-burger.jpg",
+    "/images/venue-sushi.jpg",
+    "/images/venue-pizza.jpg",
+  ];
+  const ESPACES = [
+    "/images/rooftop-1.jpg",
+    "/images/spot-1.jpg",
+    "/images/terrace-1.jpg",
+    "/images/venue-grill.jpg",
+    "/images/venue-exterior.jpg",
+  ];
   const communityAuthor = ids["miora@mihinana.mg"];
   const demoOwner = ids["resto@mihinana.mg"];
 
@@ -1104,6 +1186,39 @@ export function seedIfEmpty(force = false): void {
         `INSERT INTO restaurant_gallery (restaurant_id, category, url, caption, author_id, source, approved, created_at)
          VALUES (?, ?, ?, ?, ?, 'restaurant', 1, ?)`,
         [restaurantId, item.category, item.url, item.caption, demoOwner, nowIso()],
+      );
+    }
+
+    const signature = restaurant.menu[0]?.items[0]?.name ?? "notre carte";
+    const mood = tags?.ambiences[0]?.toLowerCase() ?? "chaleureuse";
+    const district = restaurant.address.split(",")[1]?.trim() || restaurant.address;
+    const restaurantPosts = [
+      {
+        text: `A decouvrir cette semaine chez ${restaurant.name} : ${signature}. Une recette preparee avec soin, a savourer dans une ambiance ${mood}.`,
+        photo: COVERS[restaurant.slug] ?? restaurant.photos[0] ?? photo(1),
+        likes: 24 + index * 7,
+        comments: 2 + (index % 6),
+        daysAgo: 2 + (index % 4),
+      },
+      {
+        text: `Envie d'une pause ${restaurant.cuisine.toLowerCase()} a ${district} ? Notre equipe vous accueille cette semaine. Pensez a reserver pour votre prochaine visite.`,
+        photo: photosFor(restaurant.slug)[2] ?? FOOD_IMAGES[(index + 2) % FOOD_IMAGES.length],
+        likes: 13 + index * 4,
+        comments: 1 + (index % 4),
+        daysAgo: 7 + (index % 5),
+      },
+    ];
+    for (const post of restaurantPosts) {
+      run(
+        "INSERT INTO restaurant_posts (restaurant_id, text, photo, likes, comments, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        [
+          restaurantId,
+          post.text,
+          post.photo,
+          post.likes,
+          post.comments,
+          new Date(Date.now() - post.daysAgo * 86400000).toISOString(),
+        ],
       );
     }
 

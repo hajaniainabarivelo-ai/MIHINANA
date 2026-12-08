@@ -68,9 +68,19 @@ const STORAGE = {
   theme: "mihinana_theme",
   lang: "mihinana_lang",
   location: "mihinana_location",
+  radius: "mihinana_radius_km",
 };
 
 export const DEFAULT_CENTER: Coords = { lat: -18.905, lng: 47.5215 };
+
+export const RADIUS_OPTIONS = [
+  { value: 0, label: "Tout afficher" },
+  { value: 0.15, label: "150 m" },
+  { value: 0.3, label: "300 m" },
+  { value: 0.5, label: "500 m" },
+  { value: 1, label: "1 km" },
+  { value: 2, label: "2 km" },
+] as const;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -111,6 +121,8 @@ interface AppContextValue {
 
   location: Coords | null;
   setLocation: (coords: Coords | null) => void;
+  radiusKm: number;
+  setRadiusKm: (radiusKm: number) => void;
 
   cart: CartState;
   cartCount: number;
@@ -154,6 +166,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [location, setLocationState] = useState<Coords | null>(() =>
     readJson<Coords | null>(STORAGE.location, null),
   );
+  const [radiusKm, setRadiusState] = useState<number>(() => {
+    const stored = Number(readJson<number>(STORAGE.radius, 0));
+    return Number.isFinite(stored) && stored >= 0 ? stored : 0;
+  });
   const [cart, setCart] = useState<CartState>(() => readJson<CartState>(STORAGE.cart, EMPTY_CART));
   const toastId = useRef(1);
 
@@ -227,6 +243,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setLocation = useCallback((coords: Coords | null) => {
     setLocationState(coords);
     writeJson(STORAGE.location, coords);
+  }, []);
+
+  const setRadiusKm = useCallback((value: number) => {
+    const next = Number.isFinite(value) && value >= 0 ? value : 0;
+    setRadiusState(next);
+    writeJson(STORAGE.radius, next);
   }, []);
 
   const login = useCallback(
@@ -404,6 +426,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     isFavorite,
     location,
     setLocation,
+    radiusKm,
+    setRadiusKm,
     cart,
     cartCount,
     cartSubtotal,

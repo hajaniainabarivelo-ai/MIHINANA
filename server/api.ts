@@ -31,6 +31,7 @@ import type {
   MenuItem,
   MenuOption,
   Me,
+  NeighborhoodGuide,
   Moment,
   MomentComment,
   Order,
@@ -40,15 +41,20 @@ import type {
   Recommendation,
   Restaurant,
   RestaurantDetail,
+  SearchMeta,
+  SearchSuggestion,
+  RestaurantPost,
   Review,
   Role,
   Spot,
   Stats,
+  SurpriseSuggestion,
   User,
   VisibilityStats,
 } from "../shared/types";
 import { AMBIENCES, FACILITIES, GALLERY_SECTIONS, OCCASIONS } from "../shared/types";
 import { all, nowIso, one, run, type Row } from "./db";
+import { rankRestaurantsByQuery, buildSearchSuggestions, type Searchable } from "./search";
 import {
   canManageRestaurant,
   createSession,
@@ -134,13 +140,14 @@ function parsePhotos(value: string | null): string[] {
 }
 
 function isOpenNow(hours: { days: number[]; open: string; close: string }): boolean {
-  const now = new Date();
-  if (!hours.days.includes(now.getDay())) return false;
+  /* Horaires locaux d'Antananarivo (UTC+3), independants du fuseau du serveur. */
+  const now = new Date(Date.now() + 3 * 60 * 60 * 1000);
+  if (!hours.days.includes(now.getUTCDay())) return false;
   const toMinutes = (time: string) => {
     const [h, m] = time.split(":").map(Number);
     return (h || 0) * 60 + (m || 0);
   };
-  const current = now.getHours() * 60 + now.getMinutes();
+  const current = now.getUTCHours() * 60 + now.getUTCMinutes();
   return current >= toMinutes(hours.open) && current <= toMinutes(hours.close);
 }
 
@@ -178,6 +185,30 @@ function tagsForAll(): Map<number, TagSets> {
 
 function tagsFor(restaurantId: number): TagSets {
   return tagsForAll().get(restaurantId) ?? EMPTY_TAGS;
+}
+
+function menuNamesByRestaurant(): Map<number, string[]> {
+  const map = new Map<number, string[]>();
+  for (const row of all<Row>("SELECT restaurant_id, name FROM menu_items")) {
+    const current = map.get(row.restaurant_id) ?? [];
+    current.push(row.name);
+    map.set(row.restaurant_id, current);
+  }
+  return map;
+}
+
+function searchCandidates(): Searchable[] {
+  const tagMap = tagsForAll();
+  const menuMap = menuNamesByRestaurant();
+  return all<Row>("SELECT * FROM restaurants").map((row) => {
+    const tags = tagMap.get(row.id) ?? EMPTY_TAGS;
+    const mapped = mapRestaurant(row, { tags });
+    return {
+      ...mapped,
+      menuItems: menuMap.get(row.id) ?? [],
+      occasions: tags.occasions,
+    };
+  });
 }
 
 function addTags(restaurantId: number, kind: "ambience" | "facility" | "occasion", values: string[]): void {
@@ -314,6 +345,301 @@ function favoriteSet(userId: number | null): Set<number> {
 
 function findRestaurantBySlug(slug: string): Row | null {
   return one("SELECT * FROM restaurants WHERE slug = ?", [slug]);
+}
+
+/* ------------------------------------------------------------------ */
+/* Decouverte : un classement hybride, contextuel et diversifie        */
+/* ------------------------------------------------------------------ */
+
+interface DiscoverySignals {
+  favoriteCategories: Map<string, number>;
+  views: Map<number, number>;
+  impressions: Map<number, number>;
+  menuCounts: Map<number, number>;
+  galleryCounts: Map<number, number>;
+  newestId: number;
+}
+
+type MealMoment = "petit_dejeuner" | "dejeuner" | "apres_midi" | "diner" | "tard";
+
+const MEAL_MOMENTS: Record<
+  MealMoment,
+  { label: string; occasions: string[]; categories: string[] }
+> = {
+  petit_dejeuner: {
+    label: "petit-déjeuner",
+    occasions: ["Petit-dejeuner", "Travail et detente"],
+    categories: ["Cafe", "Patisserie", "Street food"],
+  },
+  dejeuner: {
+    label: "déjeuner",
+    occasions: ["Dejeuner", "Sortie entre amis"],
+    categories: ["Cuisine malgache", "Street food", "Fast-food", "Restaurant traditionnel"],
+  },
+  apres_midi: {
+    label: "pause café",
+    occasions: ["Travail et detente"],
+    categories: ["Cafe", "Patisserie"],
+  },
+  diner: {
+    label: "dîner",
+    occasions: ["Diner", "Rendez-vous romantique", "Sortie en famille"],
+    categories: ["Grillades", "Cuisine malgache", "Pizzeria", "Sushi"],
+  },
+  tard: {
+    label: "fin de soirée",
+    occasions: ["Diner", "Sortie entre amis"],
+    categories: ["Fast-food", "Street food", "Snack"],
+  },
+};
+
+function currentMealMoment(): MealMoment {
+  /* Antananarivo est a UTC+3 toute l'annee. */
+  const hour = new Date(Date.now() + 3 * 60 * 60 * 1000).getUTCHours();
+  if (hour >= 6 && hour < 10) return "petit_dejeuner";
+  if (hour >= 11 && hour < 14) return "dejeuner";
+  if (hour >= 14 && hour < 17) return "apres_midi";
+  if (hour >= 18 && hour < 22) return "diner";
+  return "tard";
+}
+
+interface DiscoveryContext {
+  tags?: Map<number, TagSets>;
+  occasion?: string;
+  ambience?: string;
+  budget?: number;
+  moment?: MealMoment;
+  diversify?: boolean;
+  limit?: number;
+}
+
+interface RankedRestaurant {
+  restaurant: Restaurant;
+  reason: string;
+  reasons: string[];
+  score: number;
+}
+
+const DAY_MS = 86_400_000;
+
+/** Signaux comportementaux et de qualite, charges en quelques requetes. */
+function discoverySignals(userId: number | null): DiscoverySignals {
+  const favoriteCategories = new Map<string, number>();
+  if (userId) {
+    for (const row of all<Row>(
+      `SELECT r.category, COUNT(*) AS total
+       FROM favorites f JOIN restaurants r ON r.id = f.restaurant_id
+       WHERE f.user_id = ? GROUP BY r.category`,
+      [userId],
+    )) {
+      favoriteCategories.set(str(row.category), Number(row.total));
+    }
+  }
+
+  const recent = new Date(Date.now() - 21 * DAY_MS).toISOString();
+  const views = new Map<number, number>();
+  for (const row of all<Row>(
+    `SELECT restaurant_id, COUNT(*) AS total FROM restaurant_views
+     WHERE kind = 'view' AND created_at >= ? GROUP BY restaurant_id`,
+    [recent],
+  )) {
+    views.set(Number(row.restaurant_id), Number(row.total));
+  }
+
+  const fatigueSince = new Date(Date.now() - 7 * DAY_MS).toISOString();
+  const impressions = new Map<number, number>();
+  const impressionRows = userId
+    ? all<Row>(
+        `SELECT restaurant_id, COUNT(*) AS total FROM recommendation_events
+         WHERE user_id = ? AND created_at >= ? GROUP BY restaurant_id`,
+        [userId, fatigueSince],
+      )
+    : all<Row>(
+        `SELECT restaurant_id, COUNT(*) AS total FROM recommendation_events
+         WHERE created_at >= ? GROUP BY restaurant_id`,
+        [fatigueSince],
+      );
+  for (const row of impressionRows) {
+    impressions.set(Number(row.restaurant_id), Number(row.total));
+  }
+
+  const menuCounts = new Map<number, number>();
+  for (const row of all<Row>(
+    "SELECT restaurant_id, COUNT(*) AS total FROM menu_items WHERE available = 1 GROUP BY restaurant_id",
+  )) {
+    menuCounts.set(Number(row.restaurant_id), Number(row.total));
+  }
+
+  const galleryCounts = new Map<number, number>();
+  for (const row of all<Row>(
+    "SELECT restaurant_id, COUNT(*) AS total FROM restaurant_gallery WHERE approved = 1 GROUP BY restaurant_id",
+  )) {
+    galleryCounts.set(Number(row.restaurant_id), Number(row.total));
+  }
+
+  const newestId = Number(one<{ id: number }>("SELECT MAX(id) AS id FROM restaurants")?.id ?? 0);
+  return { favoriteCategories, views, impressions, menuCounts, galleryCounts, newestId };
+}
+
+/**
+ * Score lisible : qualite + notoriete + proximite + signaux personnels,
+ * avec une penalite d'exposition pour ne pas recommander toujours les memes adresses.
+ */
+function scoreRestaurant(
+  restaurant: Restaurant,
+  signals: DiscoverySignals,
+  context: DiscoveryContext,
+): RankedRestaurant {
+  const reasons: { label: string; weight: number }[] = [];
+  let score = restaurant.rating * 3.4;
+  score += Math.min(14, Math.log1p(restaurant.reviewsCount) * 2.4);
+  if (restaurant.rating >= 4.6) {
+    reasons.push({ label: `note ${restaurant.rating.toFixed(1)}/5`, weight: 5 });
+  }
+  if (restaurant.reviewsCount >= 150) {
+    reasons.push({ label: "adresse appreciee par la communaute", weight: 4 });
+  }
+
+  if (restaurant.distanceKm !== undefined) {
+    score += Math.max(0, 7.2 - Math.min(7.2, restaurant.distanceKm * 1.45));
+    if (restaurant.distanceKm <= 2.5) {
+      reasons.push({ label: `à ${restaurant.distanceKm.toFixed(1)} km de vous`, weight: 3.5 });
+    }
+  }
+
+  if (restaurant.isOpen) {
+    score += 1.8;
+    reasons.push({ label: "ouvert maintenant", weight: 2.4 });
+  }
+
+  const favoriteHits = signals.favoriteCategories.get(restaurant.category) ?? 0;
+  if (favoriteHits > 0) {
+    score += Math.min(5.5, favoriteHits * 1.8);
+    reasons.push({ label: `vous aimez ${restaurant.category.toLowerCase()}`, weight: 5.5 });
+  }
+
+  if (context.occasion && (context.tags?.get(restaurant.id)?.occasions ?? []).includes(context.occasion)) {
+    score += 6;
+    reasons.push({ label: `ideal pour ${context.occasion.toLowerCase()}`, weight: 6 });
+  }
+  if (context.ambience && restaurant.ambiences.includes(context.ambience)) {
+    score += 5;
+    reasons.push({ label: `ambiance ${context.ambience.toLowerCase()}`, weight: 5 });
+  }
+  if (context.budget && context.budget > 0 && restaurant.avgPrice <= context.budget) {
+    score += 4.2;
+    reasons.push({ label: "dans votre budget", weight: 4.2 });
+  }
+
+  const moment = context.moment ?? currentMealMoment();
+  const momentMeta = MEAL_MOMENTS[moment];
+  const momentCategory = momentMeta.categories.includes(restaurant.category);
+  const momentOccasion = (context.tags?.get(restaurant.id)?.occasions ?? []).some((item) =>
+    momentMeta.occasions.includes(item),
+  );
+  if (momentCategory) score += 3.6;
+  if (momentOccasion) score += 4.4;
+  if (momentCategory || momentOccasion) {
+    reasons.push({
+      label: momentOccasion
+        ? `bon choix pour le ${momentMeta.label}`
+        : `adapté au ${momentMeta.label}`,
+      weight: momentOccasion ? 4.6 : 4,
+    });
+  }
+
+  const menuCount = signals.menuCounts.get(restaurant.id) ?? 0;
+  const galleryCount = signals.galleryCounts.get(restaurant.id) ?? 0;
+  score += Math.min(2.2, menuCount * 0.12);
+  score += Math.min(2.4, galleryCount * 0.22);
+  score += Math.min(2.2, restaurant.photos.length * 0.4);
+  if (galleryCount >= 4 || restaurant.photos.length >= 4) {
+    reasons.push({ label: "de belles photos", weight: 2.2 });
+  }
+
+  const viewCount = signals.views.get(restaurant.id) ?? 0;
+  if (viewCount > 0) {
+    score += Math.min(3.2, Math.log1p(viewCount) * 1.15);
+  }
+  const impressionCount = signals.impressions.get(restaurant.id) ?? 0;
+  score -= Math.min(3.2, Math.log1p(impressionCount) * 0.75);
+
+  if (restaurant.isFavorite) {
+    score -= 4.5;
+  }
+  if (signals.newestId - restaurant.id < 4) {
+    score += 1.2;
+    reasons.push({ label: "nouvelle adresse", weight: 1.8 });
+  }
+  if (restaurant.featured) {
+    score += 1.2;
+    reasons.push({ label: "selection MIHINANA", weight: 1.4 });
+  }
+  if (restaurant.promo) {
+    score += 0.8;
+    reasons.push({ label: "offre en cours", weight: 1.2 });
+  }
+
+  if (!reasons.length) {
+    reasons.push({
+      label: restaurant.description.split(".")[0] || "une adresse a decouvrir",
+      weight: 0,
+    });
+  }
+  const sortedReasons = reasons
+    .sort((a, b) => b.weight - a.weight)
+    .map((item) => item.label);
+  return {
+    restaurant,
+    reason: sortedReasons.slice(0, 2).join(" · "),
+    reasons: sortedReasons.slice(0, 4),
+    score: Math.round(score * 10) / 10,
+  };
+}
+
+function areaName(address: string): string {
+  const parts = address
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length >= 3) return parts[parts.length - 2] ?? "Antananarivo";
+  return parts[0] || "Antananarivo";
+}
+
+/** Evite une liste monotone : deux categories maximum, quartiers varies. */
+function rankRestaurants(
+  list: Restaurant[],
+  signals: DiscoverySignals,
+  context: DiscoveryContext = {},
+): RankedRestaurant[] {
+  const ranked = list
+    .map((restaurant) => scoreRestaurant(restaurant, signals, context))
+    .sort((a, b) => b.score - a.score);
+  if (!context.diversify) return ranked;
+
+  const limit = context.limit ?? 6;
+  const picked: RankedRestaurant[] = [];
+  const categories = new Map<string, number>();
+  const areas = new Map<string, number>();
+  for (const entry of ranked) {
+    if (picked.length >= limit) break;
+    const category = entry.restaurant.category;
+    const area = areaName(entry.restaurant.address);
+    const categoryCount = categories.get(category) ?? 0;
+    const areaCount = areas.get(area) ?? 0;
+    if (categoryCount >= 2) continue;
+    if (picked.length < 4 && areaCount >= 1) continue;
+    picked.push(entry);
+    categories.set(category, categoryCount + 1);
+    areas.set(area, areaCount + 1);
+  }
+  if (picked.length < limit) {
+    for (const entry of ranked) {
+      if (picked.length >= limit) break;
+      if (!picked.includes(entry)) picked.push(entry);
+    }
+  }
+  return picked;
 }
 
 /* ------------------------------------------------------------------ */
@@ -580,6 +906,7 @@ function servingCampaigns(options: {
   placement: string;
   lat?: number | null;
   lng?: number | null;
+  radiusKm?: number | null;
   limit?: number;
 }): AdCampaign[] {
   const now = nowIso();
@@ -592,8 +919,14 @@ function servingCampaigns(options: {
       if (campaign.budget > 0 && campaign.stats.spent >= campaign.budget) return false;
       if (options.lat == null || options.lng == null) return true;
       const row = one<Row>("SELECT lat, lng, radius_km FROM ad_campaigns WHERE id = ?", [campaign.id]);
-      if (!row || row.lat == null || row.lng == null || row.radius_km == null) return true;
-      return haversineKm(options.lat, options.lng, row.lat, row.lng) <= row.radius_km;
+      if (!row || row.lat == null || row.lng == null) return true;
+      const campaignDistance = haversineKm(options.lat, options.lng, row.lat, row.lng);
+      /* Le rayon choisi par l'utilisateur prime toujours sur le ciblage de la campagne. */
+      if (options.radiusKm && options.radiusKm > 0 && campaignDistance > options.radiusKm) {
+        return false;
+      }
+      if (row.radius_km == null) return true;
+      return campaignDistance <= row.radius_km;
     })
     .sort((a, b) => Number(b.format === "featured") - Number(a.format === "featured") || b.budget - a.budget)
     .slice(0, Math.min(12, Math.max(1, Math.round(options.limit ?? 4))));
@@ -1008,7 +1341,7 @@ const updateMe: Handler = ({ req, body }) => {
 const listRestaurants: Handler = ({ req, url }) => {
   const user = currentUser(req);
   const favorites = favoriteSet(user?.id ?? null);
-  const q = str(url.searchParams.get("q")).toLowerCase();
+  const q = str(url.searchParams.get("q"));
   const category = str(url.searchParams.get("category"));
   const openOnly = url.searchParams.get("open") === "1";
   const budget = num(url.searchParams.get("budget"), 0);
@@ -1021,6 +1354,7 @@ const listRestaurants: Handler = ({ req, url }) => {
   const lng = url.searchParams.get("lng");
   const from = lat && lng ? { lat: num(lat), lng: num(lng) } : null;
   const tagMap = tagsForAll();
+  const menuMap = menuNamesByRestaurant();
 
   const where: string[] = [];
   const params: unknown[] = [];
@@ -1037,18 +1371,17 @@ const listRestaurants: Handler = ({ req, url }) => {
     where.push("avg_price <= ?");
     params.push(budget);
   }
-  if (q) {
-    where.push(
-      "(LOWER(name) LIKE ? OR LOWER(cuisine) LIKE ? OR LOWER(category) LIKE ? OR LOWER(description) LIKE ? OR id IN (SELECT restaurant_id FROM menu_items WHERE LOWER(name) LIKE ?))",
-    );
-    const like = `%${q}%`;
-    params.push(like, like, like, like, like);
-  }
 
   let rows = all<Row>(`SELECT * FROM restaurants ${where.length ? `WHERE ${where.join(" AND ")}` : ""}`, params);
-  let restaurants = rows.map((row) =>
-    mapRestaurant(row, { favorites, from, tags: tagMap.get(row.id) }),
-  );
+  let restaurants: Searchable[] = rows.map((row) => {
+    const tags = tagMap.get(row.id) ?? EMPTY_TAGS;
+    const mapped = mapRestaurant(row, { favorites, from, tags });
+    return {
+      ...mapped,
+      menuItems: menuMap.get(row.id) ?? [],
+      occasions: tags.occasions,
+    };
+  });
   if (openOnly) restaurants = restaurants.filter((item) => item.isOpen);
   if (occasion) {
     restaurants = restaurants.filter((item) =>
@@ -1062,16 +1395,36 @@ const listRestaurants: Handler = ({ req, url }) => {
     restaurants = restaurants.filter((item) => item.facilities.includes(facility));
   }
 
-  if (sort === "note") restaurants.sort((a, b) => b.rating - a.rating);
-  else if (sort === "prix") restaurants.sort((a, b) => a.avgPrice - b.avgPrice);
-  else if (sort === "populaire") restaurants.sort((a, b) => b.reviewsCount - a.reviewsCount);
-  else
-    restaurants.sort((a, b) => {
-      if (a.distanceKm !== undefined && b.distanceKm !== undefined) return a.distanceKm - b.distanceKm;
-      return Number(b.featured) - Number(a.featured);
-    });
+  let searchMeta: SearchMeta | undefined;
+  if (q) {
+    const outcome = rankRestaurantsByQuery(restaurants, q, { from });
+    restaurants = outcome.results;
+    searchMeta = outcome.meta;
+  } else {
+    if (sort === "note") restaurants.sort((a, b) => b.rating - a.rating);
+    else if (sort === "prix") restaurants.sort((a, b) => a.avgPrice - b.avgPrice);
+    else if (sort === "populaire") restaurants.sort((a, b) => b.reviewsCount - a.reviewsCount);
+    else if (sort === "recommande") {
+      restaurants = rankRestaurants(restaurants, discoverySignals(user?.id ?? null), {
+        tags: tagMap,
+        occasion,
+        ambience,
+        budget,
+        moment: currentMealMoment(),
+      }).map((entry) => entry.restaurant);
+    } else
+      restaurants.sort((a, b) => {
+        if (a.distanceKm !== undefined && b.distanceKm !== undefined) return a.distanceKm - b.distanceKm;
+        return Number(b.featured) - Number(a.featured);
+      });
+  }
 
-  return json({ restaurants });
+  return json({ restaurants, search: searchMeta });
+};
+
+const searchSuggestions: Handler = ({ url }) => {
+  const q = str(url.searchParams.get("q"));
+  return json({ suggestions: buildSearchSuggestions(searchCandidates(), q) });
 };
 
 const getRestaurant: Handler = ({ req, params }) => {
@@ -1103,6 +1456,10 @@ const getRestaurant: Handler = ({ req, params }) => {
       includeHidden: Boolean(includePending),
       limit: 12,
     }),
+    posts: all<Row>(
+      "SELECT * FROM restaurant_posts WHERE restaurant_id = ? ORDER BY created_at DESC LIMIT 12",
+      [row.id],
+    ).map(mapRestaurantPost),
   };
   return json(detail);
 };
@@ -1366,6 +1723,18 @@ const toggleFavorite: Handler = ({ req, params }) => {
 /* ------------------------------------------------------------------ */
 /* Communaute                                                         */
 /* ------------------------------------------------------------------ */
+
+function mapRestaurantPost(row: Row): RestaurantPost {
+  return {
+    id: row.id,
+    restaurantId: row.restaurant_id,
+    text: row.text,
+    photo: row.photo ?? null,
+    likes: row.likes ?? 0,
+    comments: row.comments ?? 0,
+    createdAt: row.created_at,
+  };
+}
 
 function mapPost(row: Row, userId: number | null): Post {
   const comments = all<Row>(
@@ -2441,17 +2810,69 @@ const discoverPage: Handler = ({ req, url }) => {
   ].filter((section) => section.restaurants.length > 0);
   const neighborhoods = [
     ...new Set(
-      all<Row>("SELECT address FROM restaurants").map(
-        (row) => str(row.address).split(",")[0] || "Antananarivo",
+      all<Row>("SELECT address FROM restaurants").map((row) =>
+        areaName(str(row.address)),
       ),
     ),
   ].sort((a, b) => a.localeCompare(b, "fr"));
+
+  const guideCenters = new Map<string, Restaurant>();
+  for (const restaurant of list) {
+    const area = areaName(restaurant.address);
+    if (!guideCenters.has(area)) guideCenters.set(area, restaurant);
+  }
+  const allGuideCandidates = [...guideCenters.entries()]
+    .map(([area, center]) => ({
+      area,
+      center,
+      items: list.filter(
+        (restaurant) => haversineKm(center.lat, center.lng, restaurant.lat, restaurant.lng) <= 1.6,
+      ),
+    }))
+    .sort((a, b) => b.items.length - a.items.length);
+  const richGuides = allGuideCandidates.filter((candidate) => candidate.items.length >= 3);
+  const guideCandidates = richGuides.length >= 2 ? richGuides : allGuideCandidates;
+  const distinctGuides: typeof guideCandidates = [];
+  for (const candidate of guideCandidates) {
+    if (
+      distinctGuides.every(
+        (selected) =>
+          haversineKm(
+            selected.center.lat,
+            selected.center.lng,
+            candidate.center.lat,
+            candidate.center.lng,
+          ) > 1.2,
+      )
+    ) {
+      distinctGuides.push(candidate);
+    }
+    if (distinctGuides.length >= 4) break;
+  }
+  const guideSignals = discoverySignals(user?.id ?? null);
+  const guideMoment = currentMealMoment();
+  const guides: NeighborhoodGuide[] = distinctGuides.map(({ area, items }) => {
+    const ranked = rankRestaurants(items, guideSignals, {
+      tags,
+      moment: guideMoment,
+      diversify: false,
+    }).slice(0, 6);
+    return {
+      key: slugify(area),
+      title: `Autour de ${area}`,
+      subtitle: `${ranked.length} adresses sélectionnées à moins de 1,6 km pour le ${MEAL_MOMENTS[guideMoment].label}`,
+      cover: ranked[0]?.restaurant.photos[0] ?? "/images/terrace-1.jpg",
+      restaurants: ranked.map((entry) => entry.restaurant),
+    };
+  });
+
   return json({
     sections,
     spots: spotsFor("WHERE s.approved = 1 ORDER BY s.created_at DESC LIMIT 8"),
     ambiences: [...AMBIENCES],
     collections: listCollections(),
     neighborhoods,
+    guides,
   });
 };
 
@@ -2465,49 +2886,17 @@ const recommendations: Handler = ({ req, url }) => {
   const ambience = str(url.searchParams.get("ambience"));
   const budget = num(url.searchParams.get("budget"));
   const tags = tagsForAll();
-  const ranked = all<Row>("SELECT * FROM restaurants")
-    .map((row) => mapRestaurant(row, { favorites, from, tags: tags.get(row.id) }))
-    .map((restaurant) => {
-      const reasons: string[] = [];
-      let score = restaurant.rating * 4 + Math.min(12, restaurant.reviewsCount / 40);
-      if (ambience && restaurant.ambiences.includes(ambience)) {
-        score += 7;
-        reasons.push(`ambiance ${ambience.toLowerCase()}`);
-      }
-      if (occasion && (tags.get(restaurant.id)?.occasions ?? []).includes(occasion)) {
-        score += 6;
-        reasons.push(`pensee pour ${occasion.toLowerCase()}`);
-      }
-      if (budget > 0 && restaurant.avgPrice <= budget) {
-        score += 5;
-        reasons.push("dans votre budget");
-      }
-      if (restaurant.distanceKm !== undefined) score += Math.max(0, 6 - restaurant.distanceKm);
-      if (restaurant.isOpen) {
-        score += 2;
-        reasons.push("ouvert maintenant");
-      }
-      if (restaurant.photos.length > 1) {
-        score += 1;
-        reasons.push("de belles photos");
-      }
-      if (restaurant.facilities.includes("Terrasse")) reasons.push("une terrasse");
-      if (!reasons.length) reasons.push(restaurant.description.split(".")[0] || "Une adresse a decouvrir");
-      return { restaurant, reason: reasons.slice(0, 2).join(" · "), score };
-    })
-    .sort((a, b) => b.score - a.score);
-  const categoryCounts = new Map<string, number>();
-  const scored = ranked
-    .filter((entry) => {
-      const count = categoryCounts.get(entry.restaurant.category) ?? 0;
-      if (count >= 2) return false;
-      categoryCounts.set(entry.restaurant.category, count + 1);
-      return true;
-    })
-    .slice(0, 6);
+  const scored = rankRestaurants(
+    all<Row>("SELECT * FROM restaurants").map((row) =>
+      mapRestaurant(row, { favorites, from, tags: tags.get(row.id) }),
+    ),
+    discoverySignals(user?.id ?? null),
+    { tags, occasion, ambience, budget, moment: currentMealMoment(), diversify: true, limit: 6 },
+  );
   const recommendations: Recommendation[] = scored.map((entry) => ({
     restaurant: entry.restaurant,
     reason: entry.reason,
+    reasons: entry.reasons,
   }));
   for (const entry of recommendations) {
     run(
@@ -2516,6 +2905,65 @@ const recommendations: Handler = ({ req, url }) => {
     );
   }
   return json({ recommendations });
+};
+
+const surprise: Handler = ({ req, url }) => {
+  const user = currentUser(req);
+  const favorites = favoriteSet(user?.id ?? null);
+  const lat = url.searchParams.get("lat");
+  const lng = url.searchParams.get("lng");
+  const from = lat && lng ? { lat: num(lat), lng: num(lng) } : null;
+  const budget = num(url.searchParams.get("budget"));
+  const radiusKm = num(url.searchParams.get("radiusKm"));
+  const tags = tagsForAll();
+  const excludeIds = new Set(
+    str(url.searchParams.get("exclude"))
+      .split(",")
+      .map((item) => Number(item))
+      .filter((item) => Number.isFinite(item) && item > 0),
+  );
+  const allRestaurants = all<Row>("SELECT * FROM restaurants").map((row) =>
+    mapRestaurant(row, { favorites, from, tags: tags.get(row.id) }),
+  );
+  const base =
+    radiusKm > 0 && from
+      ? allRestaurants.filter(
+          (item) => haversineKm(from.lat, from.lng, item.lat, item.lng) <= radiusKm,
+        )
+      : allRestaurants;
+  if (!base.length) return fail("Aucune adresse dans ce périmètre. Elargissez le rayon.", 404);
+  const withinBudget = budget > 0 ? base.filter((item) => item.avgPrice <= budget) : base;
+  const candidates = withinBudget.length ? withinBudget : base;
+  const moment = currentMealMoment();
+  const ranked = rankRestaurants(candidates, discoverySignals(user?.id ?? null), {
+    tags,
+    budget,
+    moment,
+    diversify: true,
+    limit: 12,
+  });
+  if (!ranked.length) return fail("Aucune adresse a proposer pour le moment.", 404);
+
+  const unseen = ranked.filter((entry) => !excludeIds.has(entry.restaurant.id));
+  const pool = (unseen.length ? unseen : ranked).slice(0, 5);
+  const picked = pool[Math.floor(Math.random() * pool.length)];
+  const suggestion: SurpriseSuggestion = {
+    restaurant: picked.restaurant,
+    reason: picked.reason,
+    reasons: picked.reasons,
+    moment: MEAL_MOMENTS[moment].label,
+  };
+  run(
+    "INSERT INTO recommendation_events (user_id, restaurant_id, reason, created_at) VALUES (?, ?, ?, ?)",
+    [user?.id ?? null, picked.restaurant.id, `surprise: ${picked.reason}`, nowIso()],
+  );
+  return json({
+    suggestion,
+    alternatives: ranked
+      .filter((entry) => entry.restaurant.id !== picked.restaurant.id)
+      .slice(0, 3)
+      .map((entry) => entry.restaurant),
+  });
 };
 
 const contributions: Handler = ({ params }) => {
@@ -2569,10 +3017,12 @@ const contributions: Handler = ({ params }) => {
 const listAds: Handler = ({ url }) => {
   const lat = url.searchParams.get("lat");
   const lng = url.searchParams.get("lng");
+  const radius = num(url.searchParams.get("radiusKm"));
   const campaigns = servingCampaigns({
     placement: str(url.searchParams.get("placement"), "home"),
     lat: lat ? num(lat) : null,
     lng: lng ? num(lng) : null,
+    radiusKm: radius > 0 ? radius : null,
     limit: Math.round(num(url.searchParams.get("limit"), 4)),
   });
   const page: AdsPage = { campaigns, pricing: adPricing() };
@@ -3055,6 +3505,7 @@ const routes: Route[] = [
   }),
   route("PATCH", "/api/v1/me", updateMe),
 
+  route("GET", "/api/v1/search/suggestions", searchSuggestions),
   route("GET", "/api/v1/restaurants", listRestaurants),
   route("POST", "/api/v1/restaurants", createRestaurant),
   route("GET", "/api/v1/restaurants/:slug", getRestaurant),
@@ -3102,6 +3553,7 @@ const routes: Route[] = [
   route("POST", "/api/v1/restaurants/:slug/view", trackView),
   route("GET", "/api/v1/discover", discoverPage),
   route("GET", "/api/v1/recommendations", recommendations),
+  route("GET", "/api/v1/surprise", surprise),
   route("GET", "/api/v1/users/:id/contributions", contributions),
 
   route("GET", "/api/v1/console", consoleOverview),

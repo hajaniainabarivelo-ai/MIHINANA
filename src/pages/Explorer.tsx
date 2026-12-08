@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { useAsync, useDebounced } from "@/lib/hooks";
 import { categoryIcon, money } from "@/lib/format";
 import { RestaurantRow, RestaurantVisualCard } from "@/components/RestaurantCard";
+import { SearchSuggestions } from "@/components/SearchSuggestions";
 import { Button, EmptyState, Field, Icon, SectionTitle, Sheet, Skeleton } from "@/components/ui";
 
 const BUDGETS = [5000, 10000, 20000, 30000];
@@ -121,12 +122,19 @@ export default function Explorer() {
             className="min-w-0 flex-1 bg-transparent py-2 text-[0.85rem] outline-none placeholder:text-muted/80"
             aria-label="Rechercher"
           />
-          {query ? (
+                      {query ? (
             <button type="button" onClick={() => setQuery("")} aria-label="Effacer" className="text-muted">
               <Icon name="x" size={14} />
             </button>
           ) : null}
         </div>
+        <SearchSuggestions query={query} onPick={setQuery} lat={location?.lat} lng={location?.lng} />
+        {state.data?.search?.intents?.length ? (
+          <p className="mt-1 text-[0.66rem] font-semibold text-jade">
+            Recherche comprise : {state.data.search.intents.join(" · ")}
+          </p>
+        ) : null}
+
 
         <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1 hide-scrollbar">
           <button
@@ -369,7 +377,7 @@ export default function Explorer() {
 
             <p className="pb-2 text-center text-[0.65rem] leading-relaxed text-muted">
               Donnees de demonstration MIHINANA · cartographie OpenStreetMap. Verifiez toujours les
-              informations d'un etablissement avant de commander.
+              informations d'un etablissement avant de choisir votre prochaine sortie.
             </p>
           </div>
         )}

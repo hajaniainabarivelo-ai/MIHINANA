@@ -27,7 +27,7 @@ export function useAdImpression(campaign: AdCampaign | null | undefined) {
 
 export function usePlacementAds(
   placement: "home" | "map" | "community" | "discover",
-  options: { lat?: number; lng?: number; limit?: number; enabled?: boolean } = {},
+  options: { lat?: number; lng?: number; radiusKm?: number; limit?: number; enabled?: boolean } = {},
 ) {
   const state = useAsync(
     () =>
@@ -37,9 +37,10 @@ export function usePlacementAds(
             placement,
             lat: options.lat,
             lng: options.lng,
+            radiusKm: options.radiusKm,
             limit: options.limit ?? 2,
           }),
-    [placement, options.lat, options.lng, options.limit, options.enabled],
+    [placement, options.lat, options.lng, options.radiusKm, options.limit, options.enabled],
   );
   const campaigns = state.data?.campaigns ?? [];
   useAdImpression(campaigns[0]);

@@ -101,9 +101,7 @@ export function RestaurantRow({ restaurant }: { restaurant: Restaurant }) {
           <span className="text-muted">·</span>
           <span className="text-muted">{distance(restaurant.distanceKm)}</span>
           <span className="text-muted">·</span>
-          <span className="text-muted">
-            {restaurant.deliveryMin}-{restaurant.deliveryMax} min
-          </span>
+          <span className="text-muted">Fiche decouverte</span>
         </div>
       </div>
     </Link>
@@ -115,11 +113,17 @@ export function RestaurantPreview({
   onClose,
   onDetails,
   onOrder,
+  spotCount = 0,
+  sponsored = false,
+  onSpots,
 }: {
   restaurant: Restaurant;
   onClose: () => void;
   onDetails: () => void;
   onOrder: () => void;
+  spotCount?: number;
+  sponsored?: boolean;
+  onSpots?: () => void;
 }) {
   const second = restaurant.photos[1] ?? restaurant.photos[0] ?? "/images/food-2.jpg";
   const first = restaurant.photos[0] ?? "/images/food-1.jpg";
@@ -158,13 +162,18 @@ export function RestaurantPreview({
             <span className="text-muted">({restaurant.reviewsCount})</span>
             <span className="text-muted">·</span>
             <span className="text-muted">{money(restaurant.avgPrice)}</span>
+            {sponsored ? (
+              <span className="rounded-full bg-saffron/20 px-1.5 py-0.5 text-[0.55rem] font-bold uppercase tracking-wide text-warning">
+                Sponsorisé local
+              </span>
+            ) : null}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[0.68rem] text-muted">
             <span className="inline-flex items-center gap-1">
               <Icon name="pin" size={12} /> {distance(restaurant.distanceKm)}
             </span>
             <span className="inline-flex items-center gap-1">
-              <Icon name="clock" size={12} /> {restaurant.deliveryMin}-{restaurant.deliveryMax} min
+              <Icon name="pin" size={12} /> {restaurant.address.split(",")[0]}
             </span>
             <Badge color={restaurant.isOpen ? "#21976B" : "#D94D4D"}>{useOpenLabel(restaurant)}</Badge>
           </div>
@@ -180,6 +189,15 @@ export function RestaurantPreview({
               ))}
             </div>
           ) : null}
+          {spotCount > 0 && onSpots ? (
+            <button
+              type="button"
+              onClick={onSpots}
+              className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#B07CC6]/10 px-2 py-1 text-[0.62rem] font-semibold text-[#8A5AA6]"
+            >
+              <Icon name="camera" size={12} /> {spotCount} spot{spotCount > 1 ? "s" : ""} photo
+            </button>
+          ) : null}
         </div>
       </div>
       <div className="mt-2.5 flex gap-2">
@@ -187,7 +205,7 @@ export function RestaurantPreview({
           <Icon name="camera" size={14} /> Decouvrir
         </button>
         <button type="button" className="btn btn-primary btn-sm flex-1" onClick={onOrder}>
-          <Icon name="bag" size={14} /> Voir le menu
+          <Icon name="list" size={14} /> Decouvrir le menu
         </button>
       </div>
     </div>

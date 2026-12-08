@@ -6,12 +6,11 @@ const TABS = [
   { to: "/", label: "nav.home", icon: "home", end: true },
   { to: "/explorer", label: "nav.explore", icon: "compass", end: false },
   { to: "/communaute", label: "nav.community", icon: "users", end: false },
-  { to: "/commandes", label: "nav.orders", icon: "bag", end: false },
   { to: "/profil", label: "nav.profile", icon: "user", end: false },
 ];
 
 export default function AppShell() {
-  const { t, cartCount, toasts, dismissToast } = useApp();
+  const { t, toasts, dismissToast } = useApp();
 
   return (
     <div className="stage">
@@ -30,11 +29,6 @@ export default function AppShell() {
             >
               <span className="relative">
                 <Icon name={tab.icon} size={20} />
-                {tab.to === "/commandes" && cartCount > 0 ? (
-                  <span className="absolute -right-2 -top-1 grid h-4 min-w-4 place-items-center rounded-full bg-saffron px-1 text-[0.58rem] font-bold text-ink">
-                    {cartCount}
-                  </span>
-                ) : null}
               </span>
               <span>{t(tab.label)}</span>
             </NavLink>

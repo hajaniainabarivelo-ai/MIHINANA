@@ -29,6 +29,9 @@ import type {
   Review,
   Spot,
   Stats,
+  SurpriseSuggestion,
+  SearchMeta,
+  SearchSuggestion,
   User,
   VisibilityStats,
 } from "@shared/types";
@@ -126,7 +129,9 @@ export const api = {
     occasion?: string;
     ambience?: string;
     facility?: string;
-  }) => request<{ restaurants: Restaurant[] }>(`/restaurants${query(params)}`),
+  }) => request<{ restaurants: Restaurant[]; search?: SearchMeta }>(`/restaurants${query(params)}`),
+  searchSuggestions: (params: { q: string; lat?: number; lng?: number }) =>
+    request<{ suggestions: SearchSuggestion[] }>(`/search/suggestions${query(params)}`),
   restaurant: (slug: string) => request<RestaurantDetail>(`/restaurants/${encodeURIComponent(slug)}`),
   createRestaurant: (payload: Record<string, unknown>) =>
     post<{ restaurant: Restaurant }>("/restaurants", payload),
@@ -203,11 +208,26 @@ export const api = {
     ambience?: string;
     budget?: number;
   }) => request<{ recommendations: Recommendation[] }>(`/recommendations${query(params)}`),
+  surprise: (params: {
+    lat?: number;
+    lng?: number;
+    budget?: number;
+    radiusKm?: number;
+    exclude?: string;
+  }) =>
+    request<{ suggestion: SurpriseSuggestion; alternatives: Restaurant[] }>(
+      `/surprise${query(params)}`,
+    ),
   contributions: (userId: number) =>
     request<{ profile: ContributionProfile }>(`/users/${userId}/contributions`),
 
-  ads: (params: { placement: string; lat?: number; lng?: number; limit?: number }) =>
-    request<{ campaigns: AdCampaign[]; pricing: AdPricing }>(`/ads${query(params)}`),
+  ads: (params: {
+    placement: string;
+    lat?: number;
+    lng?: number;
+    radiusKm?: number;
+    limit?: number;
+  }) => request<{ campaigns: AdCampaign[]; pricing: AdPricing }>(`/ads${query(params)}`),
   trackAd: (id: number, kind: string) =>
     post<{ ok: true }>(`/ads/${id}/event`, { kind }),
   collections: () => request<{ collections: DiscoveryCollection[] }>("/collections"),

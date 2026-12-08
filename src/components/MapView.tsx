@@ -19,6 +19,7 @@ interface MapViewProps {
     zoom: number;
   }) => void;
   userLocation: { lat: number; lng: number } | null;
+  radiusKm?: number;
   mapRef?: MutableRefObject<maplibregl.Map | null>;
 }
 
@@ -67,6 +68,33 @@ function escapeHtml(value: string): string {
   });
 }
 
+/** Cercle geodesique approximatif, suffisant pour un perimetre visuel. */
+function radiusFeature(lat: number, lng: number, radiusKm: number) {
+  const points: [number, number][] = [];
+  const earthRadius = 6371;
+  const angular = radiusKm / earthRadius;
+  const lat1 = (lat * Math.PI) / 180;
+  const lng1 = (lng * Math.PI) / 180;
+  for (let index = 0; index <= 72; index++) {
+    const bearing = (index / 72) * Math.PI * 2;
+    const lat2 = Math.asin(
+      Math.sin(lat1) * Math.cos(angular) + Math.cos(lat1) * Math.sin(angular) * Math.cos(bearing),
+    );
+    const lng2 =
+      lng1 +
+      Math.atan2(
+        Math.sin(bearing) * Math.sin(angular) * Math.cos(lat1),
+        Math.cos(angular) - Math.sin(lat1) * Math.sin(lat2),
+      );
+    points.push([(lng2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
+  }
+  return {
+    type: "Feature" as const,
+    properties: {},
+    geometry: { type: "Polygon" as const, coordinates: [points] },
+  };
+}
+
 export default function MapView({
   restaurants,
   spots = [],
@@ -78,6 +106,7 @@ export default function MapView({
   onSpot,
   onViewport,
   userLocation,
+  radiusKm = 0,
   mapRef,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -160,20 +189,34 @@ export default function MapView({
           const active = restaurant.id === activeId;
           const sponsoredPin = sponsored.includes(restaurant.id);
           const kind = placeKindFor(restaurant);
+          const spotCount = spotList.filter(
+            (spot) =>
+              spot.restaurantId === restaurant.id && spot.lat !== null && spot.lng !== null,
+          ).length;
           const element = document.createElement("button");
           element.type = "button";
           element.className = "mi-marker";
           element.setAttribute(
             "aria-label",
-            `${PLACE_KINDS[kind].label}${sponsoredPin ? " sponsorise" : ""} : ${restaurant.name}`,
+            `${PLACE_KINDS[kind].label}${sponsoredPin ? " sponsorise" : ""} : ${restaurant.name}${
+              spotCount ? `, ${spotCount} spot${spotCount > 1 ? "s" : ""} photo` : ""
+            }`,
           );
+          const brand = restaurant.logo
+            ? `<img class="mi-pin__logo" src="${escapeHtml(restaurant.logo)}" alt="" />`
+            : `<span class="mi-pin__icon">${PLACE_KINDS[kind].icon}</span>`;
+          const spotBadge = spotCount
+            ? `<span class="mi-pin__spot-badge" title="${spotCount} spot${
+                spotCount > 1 ? "s" : ""
+              } photo">${PLACE_KINDS.spot.icon}${spotCount > 1 ? `<b>${spotCount}</b>` : ""}</span>`
+            : "";
           element.innerHTML = `<span class="mi-pin ${active ? "mi-pin--active" : ""} ${
             sponsoredPin ? "mi-pin--sponsored" : ""
           }" style="--mi-tone:${
             PLACE_KINDS[kind].tone
-          }"><span class="mi-pin__icon">${PLACE_KINDS[kind].icon}</span><span class="mi-pin__label">${escapeHtml(
+          }">${brand}<span class="mi-pin__label">${escapeHtml(
             restaurant.name,
-          )}</span></span>`;
+          )}</span>${spotBadge}</span>`;
           element.addEventListener("click", (event) => {
             event.stopPropagation();
             selectRef.current(restaurant);
@@ -185,10 +228,21 @@ export default function MapView({
         }
       }
 
-      /* Spots photogeniques : affiches a partir d'un zoom de quartier. */
-      if (current.getZoom() >= 11.8) {
-        for (const spot of spotList) {
-          if (spot.lat === null || spot.lng === null) continue;
+      /*
+       * Les spots photo restent attaches au restaurant selectionne.
+       * On les dispose en petit cercle autour de son logo : pas de pin
+       * isolee qui pourrait etre confondue avec le restaurant voisin.
+       */
+      const activeRestaurant = list.find((restaurant) => restaurant.id === activeId);
+      if (activeRestaurant) {
+        const activeSpots = spotList.filter(
+          (spot) =>
+            spot.restaurantId === activeRestaurant.id && spot.lat !== null && spot.lng !== null,
+        );
+        activeSpots.forEach((spot, index) => {
+          const angle = -Math.PI / 2 + (Math.PI * 2 * index) / Math.max(1, activeSpots.length);
+          const radius = activeSpots.length === 1 ? 32 : 38;
+          const offset: [number, number] = [Math.cos(angle) * radius, Math.sin(angle) * radius];
           const element = document.createElement("button");
           element.type = "button";
           element.className = "mi-marker";
@@ -200,11 +254,11 @@ export default function MapView({
             event.stopPropagation();
             spotRef.current?.(spot);
           });
-          const marker = new maplibregl.Marker({ element, anchor: "center" })
-            .setLngLat([spot.lng, spot.lat])
+          const marker = new maplibregl.Marker({ element, anchor: "center", offset })
+            .setLngLat([activeRestaurant.lng, activeRestaurant.lat])
             .addTo(current);
           markersRef.current.push(marker);
-        }
+        });
       }
     };
 
@@ -280,6 +334,46 @@ export default function MapView({
     }
     userMarkerRef.current.setLngLat([userLocation.lng, userLocation.lat]).addTo(map);
   }, [userLocation]);
+
+  useEffect(() => {
+    const map = internalRef.current;
+    if (!map) return;
+    const syncRadius = () => {
+      if (!map.isStyleLoaded()) return;
+      const data =
+        userLocation && radiusKm > 0
+          ? radiusFeature(userLocation.lat, userLocation.lng, radiusKm)
+          : { type: "FeatureCollection" as const, features: [] };
+      const source = map.getSource("user-radius") as
+        | (maplibregl.GeoJSONSource & { setData: (value: unknown) => void })
+        | undefined;
+      if (source) source.setData(data);
+      else map.addSource("user-radius", { type: "geojson", data: data as never });
+      if (!map.getLayer("user-radius-fill")) {
+        map.addLayer({
+          id: "user-radius-fill",
+          type: "fill",
+          source: "user-radius",
+          paint: { "fill-color": "#167C63", "fill-opacity": 0.08 },
+        });
+      }
+      if (!map.getLayer("user-radius-line")) {
+        map.addLayer({
+          id: "user-radius-line",
+          type: "line",
+          source: "user-radius",
+          paint: { "line-color": "#167C63", "line-opacity": 0.55, "line-width": 1.5 },
+        });
+      }
+    };
+    syncRadius();
+    map.on("style.load", syncRadius);
+    map.on("load", syncRadius);
+    return () => {
+      map.off("style.load", syncRadius);
+      map.off("load", syncRadius);
+    };
+  }, [radiusKm, userLocation?.lat, userLocation?.lng, theme]);
 
   return <div ref={containerRef} className="map-root" />;
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { useEffect } from "react";
+import { createPortal } from "react-dom";
 import { initials } from "@/lib/format";
 
 /* ------------------------------------------------------------------ */
@@ -352,7 +353,7 @@ export function Sheet({
 
   if (!open) return null;
 
-  return (
+  const sheet = (
     <div className="absolute inset-0 z-40 flex flex-col justify-end">
       <button
         type="button"
@@ -373,6 +374,9 @@ export function Sheet({
       </div>
     </div>
   );
+
+  const frame = typeof document === "undefined" ? null : document.querySelector(".frame");
+  return frame ? createPortal(sheet, frame) : sheet;
 }
 
 export function Spinner({ className = "" }: { className?: string }) {

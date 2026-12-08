@@ -26,7 +26,7 @@ const SCOPES = [
 ] as const;
 
 export default function Community() {
-  const { me, toast, t } = useApp();
+  const { me, toast, t, location, radiusKm } = useApp();
   const [scope, setScope] = useState<(typeof SCOPES)[number]["key"]>("all");
   const [composerOpen, setComposerOpen] = useState(false);
   const [text, setText] = useState("");
@@ -45,7 +45,12 @@ export default function Community() {
     () => api.moments({ scope, occasion: momentOccasion || undefined, limit: 12 }),
     [scope, momentOccasion],
   );
-  const communityAds = usePlacementAds("community", { limit: 1 });
+  const communityAds = usePlacementAds("community", {
+    lat: location?.lat,
+    lng: location?.lng,
+    radiusKm: radiusKm || undefined,
+    limit: 1,
+  });
 
   const posts = feed.data?.posts ?? [];
   const moments = momentsState.data?.moments ?? [];
